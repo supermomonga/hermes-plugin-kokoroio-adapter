@@ -1,0 +1,54 @@
+name: kokoroio
+label: kokoro.io
+kind: platform
+version: 0.1.0
+description: >-
+  kokoro.io gateway adapter for Hermes Agent. Receives messages over the kokoro.io Bot WebSocket
+  API (no public callback URL needed) and replies through the Bot REST API, streaming long replies
+  into a single message.
+author: supermomonga
+homepage: https://github.com/supermomonga/hermes-plugin-kokoroio-adapter
+tags: [gateway, kokoroio]
+requires_env:
+  - name: KOKOROIO_ACCESS_TOKEN
+    description: "Access token of the kokoro.io bot (shown on the bot's settings page)"
+    prompt: "kokoro.io bot access token"
+    url: "https://kokoro.io"
+    password: true
+optional_env:
+  - name: KOKOROIO_BOT_SCREEN_NAME
+    description: "The bot's screen name (without @), so the adapter can tell when it is mentioned"
+    prompt: "Bot screen name"
+    password: false
+  - name: KOKOROIO_ALLOWED_USERS
+    description: "Comma-separated kokoro.io profile IDs allowed to talk to the bot"
+    prompt: "Allowed profile IDs (comma-separated)"
+    password: false
+  - name: KOKOROIO_ALLOW_ALL_USERS
+    description: "Allow everyone in the bot's channels to talk to it (true/false)"
+    prompt: "Allow all users? (true/false)"
+    password: false
+  - name: KOKOROIO_HOME_CHANNEL
+    description: "Channel ID for cron / notification delivery"
+    prompt: "Home channel ID"
+    password: false
+  - name: KOKOROIO_REQUIRE_MENTION
+    description: "Outside DMs, answer only messages that mention the bot (default true)"
+    prompt: "Require @mention? (true/false)"
+    password: false
+  - name: KOKOROIO_FREE_RESPONSE_CHANNELS
+    description: "Comma-separated channel IDs or names where the bot answers without a mention"
+    prompt: "Free-response channels (comma-separated)"
+    password: false
+  - name: KOKOROIO_ALLOWED_CHANNELS
+    description: "If set, the bot ignores every channel not in this comma-separated list of IDs or names"
+    prompt: "Allowed channels (comma-separated)"
+    password: false
+  - name: KOKOROIO_REACTIONS
+    description: "React with 👀 while working and ❌ on failure (default true)"
+    prompt: "Processing reactions? (true/false)"
+    password: false
+  - name: KOKOROIO_URL
+    description: "kokoro.io server URL (default https://kokoro.io)"
+    prompt: "Server URL"
+    password: false

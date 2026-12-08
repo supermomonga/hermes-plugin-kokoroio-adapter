@@ -1,2 +1,10 @@
 [tools]
 uv = "latest"
+
+[tasks.test]
+description = "Run the test suite (HERMES_AGENT_PATH points at a hermes-agent checkout)"
+run = "uv run pytest"
+
+[tasks.lint]
+description = "Lint the plugin and tests"
+run = "uv run ruff check"

@@ -1,17 +1,38 @@
 [project]
 name = "hermes-plugin-kokoroio-adapter"
 version = "0.1.0"
-description = "Add your description here"
+description = "Hermes Agent platform adapter plugin for kokoro.io (Bot WebSocket and REST API)"
 readme = "README.md"
 authors = [
     { name = "supermomonga", email = "377137+supermomonga@users.noreply.github.com" }
 ]
-requires-python = ">=3.14"
+# Hermes runs plugins in its own interpreter (Python >=3.11,<3.15) and already ships aiohttp.
+# This project exists for development tooling; the plugin itself lives in kokoroio/.
+requires-python = ">=3.11"
 dependencies = []
 
-[project.scripts]
-hermes-plugin-kokoroio-adapter = "hermes_plugin_kokoroio_adapter:main"
+[dependency-groups]
+dev = [
+    "aiohttp>=3.9,<4",
+    # hermes-agent imports these at module level; the tests import its gateway package from a checkout.
+    "ruamel.yaml>=0.18,<1",
+    "pytest>=8,<10",
+    "ruff>=0.8,<1",
+]
 
-[build-system]
-requires = ["uv_build>=0.13.13,<0.14.0"]
-build-backend = "uv_build"
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
