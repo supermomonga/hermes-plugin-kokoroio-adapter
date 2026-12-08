@@ -1,7 +1,7 @@
 name: kokoroio
 label: kokoro.io
 kind: platform
-version: 0.1.0
+version: 0.2.0
 description: >-
   kokoro.io gateway adapter for Hermes Agent. Receives messages over the kokoro.io Bot WebSocket
   API (no public callback URL needed) and replies through the Bot REST API, streaming long replies
