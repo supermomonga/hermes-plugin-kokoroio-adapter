@@ -129,6 +129,149 @@ def test_yaml_bridge(monkeypatch):
     assert seeded == {'require_mention': False, 'free_response_channels': ['a', 'b'], 'bot_screen_name': 'hermes'}
 
 
+# --- Hermes Desktop settings (plugin.yaml config_schema) --------------------------------------
+
+PLUGIN_DIR = Path(kokoroio.__file__).parent
+
+
+@pytest.fixture
+def desktop(monkeypatch, tmp_path):
+    """A fresh Hermes home and the plugin registered through a real PluginContext."""
+    from hermes_cli.plugins import PluginContext
+    from hermes_cli.plugins_manifest import PluginManifest
+
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    ctx = Ctx()
+    ctx.get_config = PluginContext(PluginManifest(name='kokoroio', kind='platform'), None).get_config
+    kokoroio.register(ctx)
+    yield ctx
+    kokoroio.register(Ctx())  # back to a context without get_config for the other tests
+
+
+def save_form(**values):
+    """What the Desktop form's Save does for non-secret fields."""
+    from hermes_cli.plugins_settings import save_plugin_settings
+
+    assert sorted(save_plugin_settings('kokoroio', PLUGIN_DIR, values)) == sorted(values)
+
+
+def test_desktop_renders_a_settings_form_from_the_manifest(desktop):
+    from hermes_cli.plugins_manifest import validate_config_schema
+    from hermes_cli.plugins_settings import plugin_settings_fields
+
+    fields = {f['key']: f for f in plugin_settings_fields('kokoroio', PLUGIN_DIR)}
+    assert list(fields) == [
+        'access_token',
+        'bot_screen_name',
+        'allowed_users',
+        'home_channel',
+        'require_mention',
+        'free_response_channels',
+        'allowed_channels',
+        'reactions',
+        'url',
+    ]
+    assert fields['access_token']['type'] == 'secret'
+    assert fields['access_token']['env'] == 'KOKOROIO_ACCESS_TOKEN'
+    assert 'value' not in fields['access_token']
+    assert (fields['require_mention']['type'], fields['require_mention']['value']) == ('boolean', True)
+    assert (fields['url']['type'], fields['url']['value']) == ('string', 'https://kokoro.io')
+    assert all(f['label'] and f['description'] for f in fields.values())
+
+    from utils import fast_safe_load  # how Hermes reads plugin.yaml
+
+    schema = fast_safe_load((PLUGIN_DIR / 'plugin.yaml').read_text())['config_schema']
+    sample = {'bot_screen_name': 'b', 'allowed_users': 'U1', 'require_mention': False, 'reactions': True}
+    assert validate_config_schema('kokoroio', schema, sample) == []
+
+
+def test_desktop_settings_apply_below_env_and_the_yaml_block(desktop, monkeypatch):
+    save_form(
+        bot_screen_name='FormBot',
+        require_mention=False,
+        free_response_channels='general, random',
+        allowed_channels='general',
+        reactions=False,
+        url='https://chat.example.com/',
+    )
+    adapter = adapter_mod.KokoroIOAdapter(PlatformConfig(enabled=True))
+    assert adapter._screen_name == 'formbot'
+    assert adapter._require_mention() is False
+    assert adapter._reactions_enabled() is False
+    assert adapter._base_url == 'https://chat.example.com'
+    assert adapter._setting('free_response_channels', adapter_mod.ENV_FREE_CHANNELS) == 'general, random'
+
+    # A kokoroio: block in config.yaml beats the form, and an env var beats both.
+    yaml_adapter = adapter_mod.KokoroIOAdapter(PlatformConfig(enabled=True, extra={'require_mention': True}))
+    assert yaml_adapter._require_mention() is True
+    monkeypatch.setenv('KOKOROIO_REACTIONS', 'true')
+    monkeypatch.setenv('KOKOROIO_URL', 'https://kokoro.io')
+    assert adapter._reactions_enabled() is True
+    assert adapter_mod._token_and_url(PlatformConfig())[1] == 'https://kokoro.io'
+
+    # Edits apply to a running adapter without a restart; a cleared field falls back to the default.
+    save_form(require_mention=True, bot_screen_name='Renamed')
+    assert adapter._require_mention() is True
+    assert adapter._screen_name == 'renamed'
+    save_form(bot_screen_name='')
+    assert adapter._screen_name == ''
+
+
+def test_desktop_form_gates_inbound_messages(desktop):
+    save_form(free_response_channels='general')
+
+    async def body():
+        async with FakeKokoro() as fake:
+            config = PlatformConfig(enabled=True, extra={'access_token': fake.token, 'url': fake.url})
+            adapter = adapter_mod.KokoroIOAdapter(config)
+            adapter.received = []
+
+            async def capture(event):
+                adapter.received.append(event)
+
+            adapter.handle_message = capture
+            assert await adapter.connect() is True
+            try:
+                await fake.push('message_created', message(31, content='no mention needed'))
+                await eventually(lambda: adapter.received)
+                return adapter.received[0].text
+            finally:
+                await adapter.disconnect()
+
+    assert run(body()) == 'no mention needed'
+
+
+def test_desktop_allowed_users_reach_the_gateway_allowlist(desktop):
+    adapter = adapter_mod.KokoroIOAdapter(PlatformConfig(enabled=True))
+    assert 'allowed_users' not in adapter.config.extra
+    save_form(allowed_users='USERPROF1, USERPROF2')
+    adapter._sync_allowed_users()
+    assert adapter.config.extra['allowed_users'] == 'USERPROF1, USERPROF2'
+    save_form(allowed_users='')
+    adapter._sync_allowed_users()
+    assert 'allowed_users' not in adapter.config.extra
+
+    # A list in the kokoroio: block is left alone.
+    save_form(allowed_users='USERPROF1')
+    yaml_adapter = adapter_mod.KokoroIOAdapter(PlatformConfig(enabled=True, extra={'allowed_users': ['OTHER']}))
+    yaml_adapter._sync_allowed_users()
+    assert yaml_adapter.config.extra['allowed_users'] == ['OTHER']
+
+
+def test_desktop_home_channel_is_used_when_the_env_has_none(desktop, monkeypatch):
+    save_form(home_channel='FORMHOME1')
+    assert adapter_mod.env_enablement() is None  # no token anywhere: the platform stays off
+    monkeypatch.setenv('KOKOROIO_ACCESS_TOKEN', 'secret')
+    assert adapter_mod.env_enablement() == {'home_channel': {'chat_id': 'FORMHOME1', 'name': 'Home'}}
+    monkeypatch.setenv('KOKOROIO_HOME_CHANNEL', 'ENVHOME01')
+    assert adapter_mod.env_enablement()['home_channel']['chat_id'] == 'ENVHOME01'
+
+
+def test_a_context_without_get_config_reads_no_form(registered):
+    assert adapter_mod._plugin_config is None
+    assert adapter_mod._plugin_setting('require_mention') is None
+
+
 # --- connection -----------------------------------------------------------------------------
 
 

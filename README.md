@@ -28,6 +28,9 @@ Open the "Install plugin" dialog and enter this in the Repository field:
 supermomonga/hermes-plugin-kokoroio-adapter/kokoroio
 ```
 
+Then open Settings ▸ Plugins ▸ kokoroio (or the gear on the plugin's card) to configure it. See
+[Configure](#configure).
+
 ### CLI
 
 ```bash
@@ -39,8 +42,24 @@ plugin lives in the `kokoroio/` directory of this repository; always include `/k
 
 ## Configure
 
-Put the settings in the profile's `.env` (`hermes config edit` or the dashboard's channel card),
-then restart the gateway.
+There are three places to configure the plugin. Use whichever suits you; when a setting is set in
+more than one, the environment variable wins, then the `kokoroio:` block in `config.yaml`, then the
+Desktop settings page.
+
+### Hermes Desktop
+
+Settings ▸ Plugins ▸ kokoroio shows every setting below as a form. The access token is saved to
+the profile's `.env` as `KOKOROIO_ACCESS_TOKEN`; the other values are saved under
+`plugins.entries.kokoroio.settings` in `config.yaml`. Restart the gateway after setting the token,
+the home channel or the server URL. The other settings apply to the next message.
+
+The form has no "allow all users" switch: put `*` in "Allowed users" instead. The Desktop allowed
+users are ignored while `KOKOROIO_ALLOWED_USERS` or `GATEWAY_ALLOWED_USERS` is set.
+
+### Environment variables
+
+Put the settings in the profile's `.env` (`hermes config edit` or the channel card on the Channels
+page), then restart the gateway.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -58,6 +77,8 @@ then restart the gateway.
 Finding IDs: a profile page is `https://kokoro.io/profiles/<profile ID>` (`https://kokoro.io/@name`
 redirects there), and a channel is `https://kokoro.io/channels/<channel ID>`.
 
+### config.yaml
+
 The same settings (except the token and the allowlist) can go in `config.yaml`:
 
 ```yaml
@@ -69,7 +90,7 @@ kokoroio:
   reactions: true
 ```
 
-Values in `.env` win over `config.yaml`.
+Values in `.env` win over this block.
 
 ### Streaming replies
 

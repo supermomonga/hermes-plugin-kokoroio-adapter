@@ -52,3 +52,63 @@ optional_env:
     description: "kokoro.io server URL (default https://kokoro.io)"
     prompt: "Server URL"
     password: false
+# Hermes Desktop renders this as the plugin's settings page (Settings > Plugins > kokoroio). Values
+# are saved under plugins.entries.kokoroio.settings in config.yaml; the token goes to .env.
+# Environment variables and a kokoroio: block in config.yaml take precedence over these values.
+config_schema:
+  access_token:
+    type: secret
+    env: KOKOROIO_ACCESS_TOKEN
+    label: Bot access token
+    description: >-
+      Access token of the kokoro.io bot, shown on its page under https://kokoro.io/bots.
+      Restart the gateway after changing it.
+  bot_screen_name:
+    type: str
+    default: ""
+    label: Bot screen name
+    description: >-
+      The bot's screen name without @, so the adapter can tell when it is mentioned. When empty,
+      it is learned from the bot's first post.
+  allowed_users:
+    type: str
+    default: ""
+    label: Allowed users
+    description: >-
+      Comma-separated kokoro.io profile IDs allowed to talk to the bot (the ID in the profile URL
+      /profiles/<id>). "*" allows everyone in the bot's channels. Ignored while
+      KOKOROIO_ALLOWED_USERS or GATEWAY_ALLOWED_USERS is set.
+  home_channel:
+    type: str
+    default: ""
+    label: Home channel
+    description: >-
+      Channel ID (from the channel URL /channels/<id>) for cron and notification delivery.
+      Restart the gateway after changing it.
+  require_mention:
+    type: bool
+    default: true
+    label: Require mention
+    description: Outside DMs, answer only messages that mention the bot.
+  free_response_channels:
+    type: str
+    default: ""
+    label: Free-response channels
+    description: Comma-separated channel IDs or names where the bot answers without a mention ("*" for all).
+  allowed_channels:
+    type: str
+    default: ""
+    label: Allowed channels
+    description: >-
+      Comma-separated channel IDs or names. When set, the bot ignores every other channel.
+      DMs are not affected.
+  reactions:
+    type: bool
+    default: true
+    label: Processing reactions
+    description: React with 👀 while working and ❌ when a reply fails.
+  url:
+    type: str
+    default: https://kokoro.io
+    label: Server URL
+    description: kokoro.io server URL. Restart the gateway after changing it.

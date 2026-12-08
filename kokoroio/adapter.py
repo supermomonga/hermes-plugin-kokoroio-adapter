@@ -5,17 +5,21 @@ the bot needs no public callback URL. Replies go out through the Bot REST API. W
 streaming is on, a reply grows inside one kokoro.io message: it is created with
 ``streaming: true``, updated with the full text so far, and finished with ``complete``.
 
-Environment variables (``kokoroio:`` keys in config.yaml in brackets):
-    KOKOROIO_ACCESS_TOKEN            Bot access token (required)
+Environment variables (``kokoroio:`` keys in config.yaml and Desktop setting keys in brackets):
+    KOKOROIO_ACCESS_TOKEN            [access_token] Bot access token (required)
     KOKOROIO_URL                     [url] Server URL (default https://kokoro.io)
     KOKOROIO_BOT_SCREEN_NAME         [bot_screen_name] The bot's screen name, to recognize mentions
     KOKOROIO_REQUIRE_MENTION         [require_mention] Outside DMs, only answer mentions (default true)
     KOKOROIO_FREE_RESPONSE_CHANNELS  [free_response_channels] Channels answered without a mention
     KOKOROIO_ALLOWED_CHANNELS        [allowed_channels] When set, every other channel is ignored
     KOKOROIO_REACTIONS               [reactions] React with 👀 while working, ❌ on failure (default true)
-    KOKOROIO_ALLOWED_USERS           Comma-separated profile IDs allowed to talk to the bot
+    KOKOROIO_ALLOWED_USERS           [allowed_users] Comma-separated profile IDs allowed to talk to the bot
     KOKOROIO_ALLOW_ALL_USERS         Allow everyone in the bot's channels
-    KOKOROIO_HOME_CHANNEL            Channel ID for cron / notification delivery
+    KOKOROIO_HOME_CHANNEL            [home_channel] Channel ID for cron / notification delivery
+
+The Hermes Desktop form (Settings ▸ Plugins ▸ kokoroio, the ``config_schema`` in plugin.yaml) saves
+under ``plugins.entries.kokoroio.settings``; the token goes to ``.env`` as KOKOROIO_ACCESS_TOKEN. A
+setting is read from the env first, then the ``kokoroio:`` block, then the Desktop form.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import logging
 import mimetypes
 import random
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -36,6 +41,7 @@ from gateway.platforms._shared import (
     apply_yaml_bridge,
     env_is_connected,
     extra_or_secret,
+    get_scoped_secret,
     request_never_left,
     seed_extra_from_env,
     send_error,
@@ -110,11 +116,37 @@ def _message_id(data: Any) -> str:
     return str(value) if isinstance(value, (int, str)) and not isinstance(value, bool) and str(value) else ''
 
 
+# ``ctx.get_config`` of the plugin context, set by register(): it reads the Hermes Desktop form
+# (``plugins.entries.<plugin id>.settings``) of the active profile.
+_plugin_config: Callable[[str, Any], Any] | None = None
+
+
+def _plugin_setting(key: str) -> Any:
+    """A value saved in the Desktop form, or None when it is not set (a blank field is not set)."""
+    getter = _plugin_config
+    if getter is None:
+        return None
+    try:
+        value = getter(key, None)
+    except Exception:
+        logger.debug('kokoro.io: cannot read plugin setting %r', key, exc_info=True)
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+def _config_value(extra: dict | None, key: str, env: str, default: Any = '', *, blank_is_unset: bool = True) -> Any:
+    """The env var, then the ``kokoroio:`` block (``extra``), then the Desktop form, then ``default``."""
+    saved = _plugin_setting(key)
+    return extra_or_secret(extra or {}, key, env, default if saved is None else saved, blank_is_unset=blank_is_unset)
+
+
 def _token_and_url(config: Any) -> tuple[str, str]:
     """(token, base URL): explicit env first, then this profile's config."""
     extra = getattr(config, 'extra', None) or {}
     token = str(extra_or_secret(extra, 'access_token', ENV_TOKEN) or getattr(config, 'token', None) or '').strip()
-    url = str(extra_or_secret(extra, 'url', ENV_URL, DEFAULT_BASE_URL) or DEFAULT_BASE_URL).strip().rstrip('/')
+    url = str(_config_value(extra, 'url', ENV_URL, DEFAULT_BASE_URL) or DEFAULT_BASE_URL).strip().rstrip('/')
     return token, url or DEFAULT_BASE_URL
 
 
@@ -193,9 +225,11 @@ class KokoroIOAdapter(BasePlatformAdapter):
         super().__init__(config, Platform(PLATFORM_NAME))
         self._token, self._base_url = _token_and_url(config)
         self._cable_url = ''
-        self._screen_name = normalize_screen_name(
-            extra_or_secret(config.extra or {}, 'bot_screen_name', ENV_SCREEN_NAME)
-        )
+        self._learned_screen_name = ''  # from the bot's own post, when no screen name is configured
+        # The gateway's allowlist check reads ``extra['allowed_users']`` when no env allowlist is set.
+        # Unless the ``kokoroio:`` block sets it, it follows the Desktop form (see _sync_allowed_users).
+        self._allowed_users_from_form = 'allowed_users' not in (config.extra or {})
+        self._sync_allowed_users()
         self._session: Any = None  # aiohttp.ClientSession
         self._client: KokoroClient | None = None
         self._ws: Any = None
@@ -215,7 +249,24 @@ class KokoroIOAdapter(BasePlatformAdapter):
     # --- settings (read per use so a config reload applies without a reconnect) ---
 
     def _setting(self, key: str, env: str, default: Any = '') -> Any:
-        return extra_or_secret(self.config.extra or {}, key, env, default, blank_is_unset=False)
+        return _config_value(self.config.extra, key, env, default, blank_is_unset=False)
+
+    @property
+    def _screen_name(self) -> str:
+        configured = normalize_screen_name(_config_value(self.config.extra, 'bot_screen_name', ENV_SCREEN_NAME))
+        return configured or self._learned_screen_name
+
+    def _sync_allowed_users(self) -> None:
+        """Mirror the Desktop form's allowed users into ``extra`` so edits apply without a restart."""
+        if not self._allowed_users_from_form:
+            return
+        saved = _plugin_setting('allowed_users')
+        if self.config.extra is None:
+            self.config.extra = {}
+        if saved is None:
+            self.config.extra.pop('allowed_users', None)
+        else:
+            self.config.extra['allowed_users'] = saved
 
     def _require_mention(self) -> bool:
         return _flag(self._setting('require_mention', ENV_REQUIRE_MENTION, None), True)
@@ -471,6 +522,7 @@ class KokoroIOAdapter(BasePlatformAdapter):
         if msg is None or self._dedup.is_duplicate(msg.message_id):
             return
         self._remember_channel(msg.channel_id, msg.channel_name, msg.chat_type)
+        self._sync_allowed_users()
         text = gate_message(
             msg,
             screen_name=self._screen_name,
@@ -554,7 +606,7 @@ class KokoroIOAdapter(BasePlatformAdapter):
         if isinstance(profile, dict) and profile.get('type') == 'bot':
             name = normalize_screen_name(profile.get('screen_name'))
             if name:
-                self._screen_name = name
+                self._learned_screen_name = name
                 logger.info('kokoro.io: recognizing mentions of @%s', name)
 
     def _track_stream(self, message_id: str, text: str) -> None:
@@ -798,10 +850,15 @@ _YAML_BRIDGE = (
 
 
 def env_enablement() -> dict | None:
-    """Non-secret settings and the home channel from env; the token stays in the env."""
+    """Non-secret settings and the home channel from env (or the Desktop form); the token stays in the env."""
     if not is_connected(PlatformConfig()):
         return None
-    return seed_extra_from_env(_ENV_SEED, home_env=ENV_HOME) or None
+    seed = seed_extra_from_env(_ENV_SEED, home_env=ENV_HOME)
+    home = _plugin_setting('home_channel')
+    if 'home_channel' not in seed and home is not None:
+        name = str(get_scoped_secret(f'{ENV_HOME}_NAME', '') or '').strip() or 'Home'
+        seed['home_channel'] = {'chat_id': str(home).strip(), 'name': name}
+    return seed or None
 
 
 def apply_yaml_config(yaml_cfg: dict, platform_cfg: dict) -> dict | None:
@@ -820,6 +877,9 @@ PLATFORM_HINT = (
 
 def register(ctx: Any) -> None:
     """Plugin entry point, called by the Hermes plugin system."""
+    global _plugin_config
+    getter = getattr(ctx, 'get_config', None)
+    _plugin_config = getter if callable(getter) else None
     kwargs: dict[str, Any] = dict(
         name=PLATFORM_NAME,
         label=LABEL,
